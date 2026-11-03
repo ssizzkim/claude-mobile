@@ -1050,13 +1050,49 @@ def refresh_report_invoices(wb, g):
 # ------------------------------------------------------------------ 실행
 
 
+def ensure_local(path, tries=20):
+    """iCloud 「Mac 저장 공간 최적화」로 클라우드에만 남은(dataless) 파일을 내려받아 둔다.
+    그 상태에서 빠른 복사(fcopyfile)를 하면 [Errno 11] Resource deadlock avoided 가 난다(2026-11-03)."""
+    import stat, subprocess, time
+    path = Path(path)
+    if not path.exists():
+        return
+    dataless = getattr(stat, "SF_DATALESS", 0x40000000)
+    for _ in range(tries):
+        try:
+            if not (os.stat(path).st_flags & dataless):
+                return
+        except OSError:
+            return
+        subprocess.run(["brctl", "download", str(path)], capture_output=True)
+        try:
+            with open(path, "rb") as f:     # 읽기만 해도 내려받기가 시작된다
+                f.read(1)
+        except OSError:
+            pass
+        time.sleep(0.5)
+
+
+def safe_copy(src, dst, tries=6):
+    """백업 복사: 내려받은 뒤 바이트를 읽어 쓴다(빠른 복사 대신). 잠깐 잠겨 있으면 몇 번 다시 시도."""
+    import time
+    for i in range(tries):
+        try:
+            ensure_local(src)
+            dst.write_bytes(Path(src).read_bytes())
+            return True
+        except OSError:
+            time.sleep(1 + i)
+    return False
+
+
 def backup(base, names):
     dst = base / "백업" / dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     dst.mkdir(parents=True, exist_ok=True)
     for n in names:
         p = base / n
         if p.exists():
-            shutil.copy2(p, dst / n)
+            safe_copy(p, dst / n)
     # 오래된 백업은 최근 20개만 남긴다
     olds = sorted((p for p in (base / "백업").iterdir() if p.is_dir()), key=lambda p: p.name)
     for p in olds[:-20]:
@@ -1070,6 +1106,9 @@ def run(paths):
         raise SystemExit(f"은행 폴더가 없습니다: {base}")
     cfg = load_config()
     out_path = base / OUT_NAME
+    for f in base.glob("*.xlsx"):            # iCloud 에만 있는 파일을 먼저 내려받는다
+        if not f.name.startswith("~$"):
+            ensure_local(f)
     bk = backup(base, [OUT_NAME, BUY_NAME, SELL_NAME, Q_EXTRA, T_EXTRA])
     lines = []
 

@@ -3,20 +3,20 @@ package com.ssizz.iclouddrive
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
-import android.content.ContentValues
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
-import android.provider.MediaStore
 import android.util.Base64
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
-import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -25,33 +25,64 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.google.android.material.snackbar.Snackbar
 import org.json.JSONObject
 import java.net.URLDecoder
+import java.util.concurrent.Executors
 
 /**
  * iCloud Drive 를 안드로이드에서 쓰기 위한 앱.
  *
  * Apple 은 안드로이드용 공식 iCloud Drive API/SDK 를 제공하지 않으므로,
  * Apple 이 직접 운영하는 웹 앱(www.icloud.com/iclouddrive)을 WebView 로 띄우고
- * 웹뷰가 기본으로 못 하는 부분(파일 업로드 선택창, 다운로드 저장, 로그인 유지)을
- * 네이티브로 채워 넣는다. 로그인(Apple ID + 2단계 인증)은 Apple 페이지에서 직접 하며
- * 앱은 비밀번호를 보거나 저장하지 않는다.
+ * 웹뷰가 기본으로 못 하는 부분(업로드 선택창, 다운로드 저장, 로그인 유지, 공유로 올리기,
+ * 전체 화면 동영상)을 네이티브로 채운다. 로그인(Apple ID + 2단계 인증)은 Apple 페이지에서
+ * 직접 하며 앱은 비밀번호를 보거나 저장하지 않는다.
  */
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var root: FrameLayout
     private lateinit var web: WebView
     private lateinit var progress: ProgressBar
+    private lateinit var errorView: View
+    private lateinit var errorDetail: TextView
     private lateinit var defaultUserAgent: String
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pageError = false
+
+    /** 다른 앱에서 공유받아 다음 업로드 때 넘길 파일들 */
+    private var pendingUploads: List<Uri> = emptyList()
+    private var uploadBar: Snackbar? = null
+
+    /** 전체 화면 동영상 */
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    /** 파일 쓰기는 이 스레드 하나에서만 (조각 순서 보장) */
+    private val io = Executors.newSingleThreadExecutor()
+    private val sink by lazy { DownloadSink(contentResolver) }
+
+    /** 이 앱이 DownloadManager 에 맡긴 다운로드 id → 파일 이름 */
+    private val ourDownloads = HashMap<Long, String>()
 
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private var desktopMode: Boolean
@@ -76,16 +107,42 @@ class MainActivity : AppCompatActivity() {
             callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
         }
 
+    /** DownloadManager 다운로드가 끝나면 "열기" 버튼을 보여준다. */
+    private val downloadDone = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
+            val name = ourDownloads.remove(id) ?: return
+            val dm = getSystemService(DownloadManager::class.java)
+            val ok = dm.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+                c.moveToFirst() &&
+                    c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) ==
+                    DownloadManager.STATUS_SUCCESSFUL
+            } ?: false
+            val uri = if (ok) dm.getUriForDownloadedFile(id) else null
+            if (uri != null) {
+                showSaved(name, uri, dm.getMimeTypeForDownloadedFile(id) ?: DownloadSink.mimeFromName(name))
+            } else {
+                snack(getString(R.string.download_failed, name))
+            }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        root = findViewById(R.id.root)
         web = findViewById(R.id.web)
         progress = findViewById(R.id.progress)
+        errorView = findViewById(R.id.error_view)
+        errorDetail = findViewById(R.id.error_detail)
+        findViewById<Button>(R.id.retry).setOnClickListener {
+            errorView.visibility = View.GONE
+            if (web.url.isNullOrBlank()) web.loadUrl(HOME_URL) else web.reload()
+        }
 
         // 안드로이드 WebView 표시("; wv", "Version/4.0")를 빼서 일반 Chrome 처럼 보이게 한다.
-        // 일부 Apple 페이지가 임베디드 WebView 를 지원하지 않는 브라우저로 판단하는 것을 막기 위함.
         defaultUserAgent = web.settings.userAgentString
             .replace("; wv", "")
             .replace(Regex("Version/\\d+(\\.\\d+)* "), "")
@@ -109,28 +166,39 @@ class MainActivity : AppCompatActivity() {
             setAcceptThirdPartyCookies(web, true)
         }
 
-        web.addJavascriptInterface(Bridge(), BRIDGE_NAME)
+        // 다운로드 다리: iCloud 도메인 페이지에만 주입되고, 보낸 곳(origin)도 다시 확인한다.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, InjectedJs.BRIDGE, ICLOUD_ORIGINS, ::onBridgeMessage)
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(web, BLOB_HOOK_JS, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(web, InjectedJs.DOWNLOAD_HOOK, ICLOUD_ORIGINS)
         }
 
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
         web.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            when {
-                url.startsWith("blob:") -> downloadBlob(url, null, mimeType)
-                url.startsWith("data:") -> saveDataUrl(url, null, mimeType)
-                else -> enqueueDownload(url, userAgent, contentDisposition, mimeType)
+            if (url.startsWith("blob:") || url.startsWith("data:")) {
+                saveInPage(url, mimeType)
+            } else {
+                enqueueDownload(url, userAgent, contentDisposition, mimeType)
             }
         }
 
+        ContextCompat.registerReceiver(
+            this, downloadDone,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED, // 시스템 DownloadManager 가 보내는 방송
+        )
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (web.canGoBack()) {
-                    web.goBack()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                when {
+                    customView != null -> exitFullscreen()
+                    web.canGoBack() -> web.goBack()
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
                 }
             }
         })
@@ -138,6 +206,13 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
             web.loadUrl(HOME_URL)
         }
+        if (savedInstanceState == null) handleShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -157,6 +232,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(downloadDone)
+        io.shutdown()
         web.destroy()
         super.onDestroy()
     }
@@ -211,6 +288,26 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // ---- 공유받은 파일 업로드 --------------------------------------------------
+
+    private fun handleShareIntent(intent: Intent?) {
+        intent ?: return
+        val uris = when (intent.action) {
+            Intent.ACTION_SEND ->
+                listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE ->
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> return
+        }
+        if (uris.isEmpty()) return
+        pendingUploads = uris
+        uploadBar?.dismiss()
+        uploadBar = Snackbar.make(root, getString(R.string.upload_pending, uris.size), Snackbar.LENGTH_INDEFINITE)
+            .setAction(R.string.cancel) { pendingUploads = emptyList() }
+            .also { it.show() }
+        if (web.url?.contains("/iclouddrive") != true) web.loadUrl(HOME_URL)
+    }
+
     // ---- 다운로드 -----------------------------------------------------------
 
     /** 일반 https 다운로드: 쿠키를 붙여 시스템 DownloadManager 로 받는다. */
@@ -226,79 +323,119 @@ class MainActivity : AppCompatActivity() {
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
             }
-            getSystemService(DownloadManager::class.java).enqueue(request)
-            toast(getString(R.string.download_started, name))
+            ourDownloads[getSystemService(DownloadManager::class.java).enqueue(request)] = name
+            snack(getString(R.string.download_started, name))
         } catch (e: Exception) {
-            toast(getString(R.string.download_failed, e.message ?: name))
+            snack(getString(R.string.download_failed, e.message ?: name))
         }
     }
 
-    /** blob: URL 은 웹 페이지 안에서만 읽을 수 있으므로 JS 로 읽어 Bridge 로 넘긴다. */
-    private fun downloadBlob(url: String, name: String?, mimeType: String?) {
-        val js = "($BLOB_READER_JS)(${JSONObject.quote(url)}, ${JSONObject.quote(name ?: "")}, " +
-            "${JSONObject.quote(mimeType ?: "")});"
-        web.evaluateJavascript(js, null)
+    /** DownloadListener 로 넘어온 blob:/data: URL 을 페이지 안 스크립트로 읽게 한다. */
+    private fun saveInPage(url: String, mimeType: String?) {
+        val js = "(window.__icloudSaveUrl ? window.__icloudSaveUrl(" +
+            "${JSONObject.quote(url)}, '', ${JSONObject.quote(mimeType ?: "")}) : false)"
+        web.evaluateJavascript(js) { result ->
+            if (result != "true") snack(getString(R.string.download_failed, url.substringBefore(':')))
+        }
     }
 
-    private fun saveDataUrl(dataUrl: String, name: String?, mimeType: String?) {
-        Thread {
-            try {
-                val comma = dataUrl.indexOf(',')
-                require(comma > 0) { "잘못된 데이터" }
-                val header = dataUrl.substring(5, comma) // "image/png;base64"
-                val mime = header.substringBefore(';').ifBlank { mimeType ?: "application/octet-stream" }
-                val payload = dataUrl.substring(comma + 1)
-                val bytes = if (header.contains(";base64")) {
-                    Base64.decode(payload, Base64.DEFAULT)
-                } else {
-                    URLDecoder.decode(payload, "UTF-8").toByteArray()
+    /** 페이지 스크립트(InjectedJs)가 보내는 조각 저장 요청. UI 스레드에서 불린다. */
+    @Suppress("UNUSED_PARAMETER")
+    private fun onBridgeMessage(
+        view: WebView,
+        message: WebMessageCompat,
+        sourceOrigin: Uri,
+        isMainFrame: Boolean,
+        reply: JavaScriptReplyProxy,
+    ) {
+        if (!isICloudHost(sourceOrigin.host) || sourceOrigin.scheme != "https") return
+        val m = try {
+            JSONObject(message.data ?: return)
+        } catch (_: Exception) {
+            return
+        }
+        val id = m.optString("id")
+        fun answer(ok: Boolean) = runOnUiThread {
+            if (!isDestroyed) reply.postMessage(JSONObject().put("id", id).put("ok", ok).toString())
+        }
+        when (m.optString("t")) {
+            "begin" -> {
+                val name = m.optString("name")
+                val mime = m.optString("mime")
+                io.execute {
+                    val result = runCatching { sink.begin(id, name, mime) }
+                    runOnUiThread {
+                        result.onSuccess { s -> snack(getString(R.string.download_progress, s.name), Snackbar.LENGTH_INDEFINITE) }
+                            .onFailure { e -> snack(getString(R.string.download_failed, e.message ?: name)) }
+                    }
+                    answer(result.isSuccess)
                 }
-                val fileName = sanitize(
-                    name?.takeIf { it.isNotBlank() }
-                        ?: ("download" + (MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-                            ?.let { ".$it" } ?: ""))
-                )
-                writeToDownloads(fileName, mime, bytes)
-                runOnUiThread { toast(getString(R.string.download_saved, fileName)) }
-            } catch (e: Exception) {
-                runOnUiThread { toast(getString(R.string.download_failed, e.message ?: "")) }
             }
-        }.start()
+            "chunk" -> {
+                val data = m.optString("data")
+                io.execute {
+                    val result = runCatching { sink.append(id, Base64.decode(data, Base64.DEFAULT)) }
+                    result.onFailure { e -> runOnUiThread { snack(getString(R.string.download_failed, e.message ?: "")) } }
+                    answer(result.isSuccess)
+                }
+            }
+            "end" -> io.execute {
+                val result = runCatching { sink.finish(id) }
+                runOnUiThread {
+                    result.onSuccess { s -> showSaved(s.name, s.uri, s.mime) }
+                        .onFailure { e -> snack(getString(R.string.download_failed, e.message ?: "")) }
+                }
+                answer(result.isSuccess)
+            }
+            "fail" -> {
+                io.execute { sink.abort(id) }
+                snack(getString(R.string.download_failed, m.optString("msg")))
+            }
+        }
     }
 
-    private fun writeToDownloads(name: String, mime: String, bytes: ByteArray) {
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val resolver = contentResolver
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("저장 위치를 만들 수 없습니다")
+    private fun showSaved(name: String, uri: Uri, mime: String) {
+        Snackbar.make(root, getString(R.string.download_saved, name), Snackbar.LENGTH_LONG)
+            .setAction(R.string.open) { openFile(uri, mime) }
+            .show()
+    }
+
+    private fun openFile(uri: Uri, mime: String) {
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
-            resolver.openOutputStream(uri).use { out ->
-                requireNotNull(out) { "파일을 열 수 없습니다" }.write(bytes)
-            }
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
-            throw e
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            toast(getString(R.string.no_app_to_open))
         }
     }
 
-    /** JS → 네이티브 다리. Apple 도메인 페이지만 앱 안에서 열리므로 그 페이지들만 호출할 수 있다. */
-    private inner class Bridge {
-        @JavascriptInterface
-        fun saveDataUrl(dataUrl: String, name: String, mimeType: String) {
-            runOnUiThread { this@MainActivity.saveDataUrl(dataUrl, name, mimeType) }
-        }
+    // ---- 전체 화면 동영상 -----------------------------------------------------
 
-        @JavascriptInterface
-        fun fail(message: String) {
-            runOnUiThread { toast(getString(R.string.download_failed, message)) }
+    private fun enterFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) {
+        if (customView != null) {
+            callback.onCustomViewHidden()
+            return
         }
+        customView = view
+        customViewCallback = callback
+        root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        supportActionBar?.hide()
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun exitFullscreen() {
+        val view = customView ?: return
+        root.removeView(view)
+        customView = null
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+        supportActionBar?.show()
+        WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
     }
 
     // ---- WebView 클라이언트 ---------------------------------------------------
@@ -318,20 +455,27 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            pageError = false
             progress.visibility = View.VISIBLE
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
             progress.visibility = View.GONE
+            errorView.visibility = if (pageError) View.VISIBLE else View.GONE
             // DOCUMENT_START_SCRIPT 미지원 기기용 대체 주입
-            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                view.evaluateJavascript(BLOB_HOOK_JS, null)
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+                isICloudHost(url?.let { Uri.parse(it).host })
+            ) {
+                view.evaluateJavascript(InjectedJs.DOWNLOAD_HOOK, null)
             }
             CookieManager.getInstance().flush()
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame) toast(getString(R.string.offline))
+            if (!request.isForMainFrame) return
+            pageError = true
+            errorDetail.text = getString(R.string.error_offline)
+            errorView.visibility = View.VISIBLE
         }
     }
 
@@ -345,14 +489,34 @@ class MainActivity : AppCompatActivity() {
             supportActionBar?.subtitle = title
         }
 
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) = enterFullscreen(view, callback)
+
+        override fun onHideCustomView() = exitFullscreen()
+
         override fun onShowFileChooser(
             webView: WebView,
             callback: ValueCallback<Array<Uri>>,
             params: FileChooserParams,
         ): Boolean {
             filePathCallback?.onReceiveValue(null)
-            filePathCallback = callback
+            filePathCallback = null
 
+            // 다른 앱에서 공유받은 파일이 있으면 선택창 없이 바로 넘긴다.
+            if (pendingUploads.isNotEmpty()) {
+                val uris = if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    pendingUploads
+                } else {
+                    pendingUploads.take(1)
+                }
+                pendingUploads = pendingUploads.drop(uris.size)
+                callback.onReceiveValue(uris.toTypedArray())
+                uploadBar?.dismiss()
+                uploadBar = null
+                snack(getString(R.string.upload_attached, uris.size))
+                return true
+            }
+
+            filePathCallback = callback
             val mimeTypes = params.acceptTypes.filter { it.contains('/') }.toTypedArray()
             val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -390,79 +554,56 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun snack(msg: String, duration: Int = Snackbar.LENGTH_LONG) {
+        if (uploadBar?.isShown == true) {
+            toast(msg) // 업로드 대기 안내를 가리지 않도록
+        } else {
+            Snackbar.make(root, msg, duration).show()
+        }
+    }
+
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     companion object {
         const val HOME_URL = "https://www.icloud.com/iclouddrive/"
         private const val KEY_DESKTOP = "desktop_mode"
-        private const val BRIDGE_NAME = "ICloudBridge"
 
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " +
                 "(KHTML, like Gecko) Version/18.1 Safari/605.1.15"
 
+        /** 다운로드 스크립트와 다리를 넣어 줄 페이지 */
+        private val ICLOUD_ORIGINS = setOf(
+            "https://icloud.com", "https://*.icloud.com",
+            "https://icloud.com.cn", "https://*.icloud.com.cn",
+        )
+
+        /** 앱 안에서 열어도 되는 도메인 (그 밖은 기본 브라우저로) */
         private val APPLE_DOMAINS = listOf(
             "icloud.com", "icloud.com.cn", "apple.com", "apple.com.cn",
             "icloud-content.com", "apple-cloudkit.com", "cdn-apple.com", "mzstatic.com",
         )
 
-        fun isAppleHost(host: String?): Boolean {
+        private fun hostMatches(host: String?, domains: List<String>): Boolean {
             val h = host?.lowercase() ?: return false
-            return APPLE_DOMAINS.any { h == it || h.endsWith(".$it") }
+            return domains.any { h == it || h.endsWith(".$it") }
         }
 
-        fun sanitize(name: String): String =
-            name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").trim().ifBlank { "download" }
+        fun isAppleHost(host: String?) = hostMatches(host, APPLE_DOMAINS)
+
+        fun isICloudHost(host: String?) = hostMatches(host, listOf("icloud.com", "icloud.com.cn"))
 
         /** Content-Disposition 의 filename*=UTF-8'' (한글 파일명) 을 우선 해석한다. */
         fun fileNameFor(url: String, contentDisposition: String?, mimeType: String?): String {
             if (contentDisposition != null) {
                 Regex("filename\\*\\s*=\\s*[^']*'[^']*'([^;]+)", RegexOption.IGNORE_CASE)
                     .find(contentDisposition)?.let {
-                        return sanitize(URLDecoder.decode(it.groupValues[1].trim('"'), "UTF-8"))
+                        return sanitizeFileName(URLDecoder.decode(it.groupValues[1].trim('"'), "UTF-8"))
                     }
                 Regex("filename\\s*=\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
-                    .find(contentDisposition)?.let { return sanitize(it.groupValues[1]) }
+                    .find(contentDisposition)?.let { return sanitizeFileName(it.groupValues[1]) }
             }
-            return sanitize(URLUtil.guessFileName(url, contentDisposition, mimeType))
+            return sanitizeFileName(URLUtil.guessFileName(url, contentDisposition, mimeType))
         }
-
-        /** blob URL 을 읽어 data URL 로 바꾼 뒤 네이티브로 넘기는 함수 (url, name, mime) */
-        private const val BLOB_READER_JS = """function(u, n, m) {
-  try {
-    var x = new XMLHttpRequest();
-    x.open('GET', u, true);
-    x.responseType = 'blob';
-    x.onload = function() {
-      var r = new FileReader();
-      r.onloadend = function() { $BRIDGE_NAME.saveDataUrl(r.result, n, m || x.response.type || ''); };
-      r.readAsDataURL(x.response);
-    };
-    x.onerror = function() { $BRIDGE_NAME.fail(n || 'blob'); };
-    x.send();
-  } catch (e) { $BRIDGE_NAME.fail(String(e)); }
-}"""
-
-        /**
-         * 웹 앱이 <a download="이름.ext" href="blob:..."> 를 만들어 click() 하는 방식으로
-         * 파일을 내려줄 때, blob 이 해제되기 전에 바로 가로채 원래 파일 이름 그대로 저장한다.
-         */
-        private const val BLOB_HOOK_JS = """(function() {
-  if (window.__icloudDlHook || typeof $BRIDGE_NAME === 'undefined') return;
-  window.__icloudDlHook = true;
-  var read = $BLOB_READER_JS;
-  var orig = HTMLAnchorElement.prototype.click;
-  HTMLAnchorElement.prototype.click = function() {
-    try {
-      var h = this.href || '';
-      if (h.indexOf('blob:') === 0 || (h.indexOf('data:') === 0 && this.hasAttribute('download'))) {
-        if (h.indexOf('data:') === 0) { $BRIDGE_NAME.saveDataUrl(h, this.download || '', ''); }
-        else { read(h, this.download || '', ''); }
-        return;
-      }
-    } catch (e) {}
-    return orig.apply(this, arguments);
-  };
-})();"""
     }
 }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ICloudDrive" parent="Theme.AppCompat.DayNight.DarkActionBar">
+        <item name="colorPrimary">#0A84FF</item>
+        <item name="colorPrimaryDark">#0060DF</item>
+        <item name="colorAccent">#0A84FF</item>
+    </style>
+</resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 다크 모드: 메뉴 팝업은 어두운 배경에 밝은 글씨 -->
+    <style name="MenuPopup" parent="ThemeOverlay.MaterialComponents.Dark" />
+</resources>

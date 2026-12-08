@@ -26,9 +26,12 @@ Apple 도메인(icloud.com, apple.com 등) 밖의 링크는 기본 브라우저�
 
 ## 설치 (APK 받기)
 
-1. GitHub 저장소의 **Actions → "iCloud Android APK"** 에서 최신 실행을 엽니다.
-2. 아래 **Artifacts** 의 `icloud-files-apk` 를 받아 압축을 풉니다.
-3. 폰에서 `app-release.apk` 를 열어 설치합니다 (처음이면 "출처를 알 수 없는 앱 설치" 허용 필요).
+폰 브라우저에서 아래 주소를 열면 바로 받아집니다 (로그인 필요 없음):
+
+**https://github.com/ssizzkim/claude-mobile/releases/latest/download/iCloud-files.apk**
+
+받은 파일을 열어 설치합니다 (처음이면 "출처를 알 수 없는 앱 설치" 허용 필요).
+새 버전이 빌드되면 같은 주소로 최신 APK 가 올라옵니다.
 
 안드로이드 10 이상에서 동작합니다.
 

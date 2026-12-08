@@ -14,6 +14,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 20
     defaults:
       run:
@@ -38,3 +40,22 @@ jobs:
           name: icloud-files-apk
           path: icloud-android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      # 폰 브라우저에서 로그인 없이 받을 수 있도록 GitHub Release 에도 올린다.
+      # 항상 같은 주소: https://github.com/<owner>/<repo>/releases/latest/download/iCloud-files.apk
+      - name: Publish APK to GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -nE 's/.*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts)
+          TAG="icloud-v$V"
+          cp app/build/outputs/apk/release/app-release.apk iCloud-files.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" iCloud-files.apk --clobber
+          else
+            gh release create "$TAG" iCloud-files.apk \
+              --target "$GITHUB_SHA" \
+              --title "iCloud 파일 v$V" \
+              --notes "안드로이드 폰에서 iCloud-files.apk 를 눌러 받은 뒤 열어 설치하세요. (안드로이드 10 이상)"
+          fi

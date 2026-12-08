@@ -43,6 +43,7 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.snackbar.Snackbar
 import org.json.JSONObject
 import java.net.URLDecoder
@@ -131,6 +132,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        setSupportActionBar(findViewById<MaterialToolbar>(R.id.toolbar))
 
         root = findViewById(R.id.root)
         web = findViewById(R.id.web)
@@ -483,10 +485,6 @@ class MainActivity : AppCompatActivity() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             progress.progress = newProgress
             progress.visibility = if (newProgress < 100) View.VISIBLE else View.GONE
-        }
-
-        override fun onReceivedTitle(view: WebView, title: String?) {
-            supportActionBar?.subtitle = title
         }
 
         override fun onShowCustomView(view: View, callback: CustomViewCallback) = enterFullscreen(view, callback)

@@ -133,6 +133,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         setSupportActionBar(findViewById<MaterialToolbar>(R.id.toolbar))
+        // 상단 막대 왼쪽 ← 뒤로가기 버튼 (항상 표시, 누르면 이전 화면으로)
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
         root = findViewById(R.id.root)
         web = findViewById(R.id.web)
@@ -250,6 +252,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
+            android.R.id.home -> goBack()
             R.id.action_home -> web.loadUrl(HOME_URL)
             R.id.action_refresh -> web.reload()
             R.id.action_desktop -> {
@@ -266,6 +269,15 @@ class MainActivity : AppCompatActivity() {
             else -> return super.onOptionsItemSelected(item)
         }
         return true
+    }
+
+    /** 상단 ← 버튼: 이전 화면으로. 더 갈 곳이 없으면 알려 준다. */
+    private fun goBack() {
+        when {
+            customView != null -> exitFullscreen()
+            web.canGoBack() -> web.goBack()
+            else -> toast(getString(R.string.no_back))
+        }
     }
 
     private fun applyUserAgent() {

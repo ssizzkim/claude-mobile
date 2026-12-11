@@ -12,6 +12,7 @@
     <string name="cancel">취소</string>
     <string name="open">열기</string>
     <string name="retry">다시 시도</string>
+    <string name="no_back">처음 화면입니다</string>
     <string name="download_started">다운로드 시작: %1$s</string>
     <string name="download_progress">저장 중… %1$s</string>
     <string name="download_saved">저장됨: %1$s</string>

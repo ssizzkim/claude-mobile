@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">iCloud 파일</string>
+    <string name="share_label">iCloud Drive에 올리기</string>
+    <string name="menu_home">iCloud Drive 홈</string>
+    <string name="menu_refresh">새로고침</string>
+    <string name="menu_desktop">데스크톱 화면으로 보기</string>
+    <string name="menu_downloads">받은 파일 열기</string>
+    <string name="menu_logout">로그아웃 (저장된 로그인 지우기)</string>
+    <string name="logout_confirm">이 기기에 저장된 iCloud 로그인 정보를 지울까요?</string>
+    <string name="ok">확인</string>
+    <string name="cancel">취소</string>
+    <string name="open">열기</string>
+    <string name="retry">다시 시도</string>
+    <string name="no_back">처음 화면입니다</string>
+    <string name="download_started">다운로드 시작: %1$s</string>
+    <string name="download_progress">저장 중… %1$s</string>
+    <string name="download_saved">저장됨: %1$s</string>
+    <string name="download_failed">다운로드 실패: %1$s</string>
+    <string name="no_app_to_open">이 파일을 열 수 있는 앱이 없습니다.</string>
+    <string name="error_title">페이지를 열 수 없습니다</string>
+    <string name="error_offline">인터넷 연결을 확인한 뒤 다시 시도하세요.</string>
+    <string name="upload_pending">파일 %1$d개 업로드 대기 중 — 올릴 폴더를 열고 업로드 버튼을 누르세요</string>
+    <string name="upload_attached">파일 %1$d개를 업로드합니다</string>
+</resources>

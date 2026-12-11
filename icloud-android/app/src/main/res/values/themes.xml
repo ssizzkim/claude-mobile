@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 기본 액션바 대신 레이아웃의 얇은 MaterialToolbar 를 쓴다 -->
+    <style name="Theme.ICloudDrive" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#0A84FF</item>
+        <item name="colorPrimaryVariant">#0060DF</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#0A84FF</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+    </style>
+
+    <style name="ToolbarTitle" parent="TextAppearance.MaterialComponents.Subtitle1">
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">#FFFFFF</item>
+    </style>
+
+    <!-- 메뉴(⋮) 팝업: 밝은 배경에 어두운 글씨 -->
+    <style name="MenuPopup" parent="ThemeOverlay.MaterialComponents.Light" />
+</resources>

@@ -132,9 +132,15 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        setSupportActionBar(findViewById<MaterialToolbar>(R.id.toolbar))
+        val toolbar = findViewById<MaterialToolbar>(R.id.toolbar)
+        setSupportActionBar(toolbar)
+        // 제목에 버전을 붙여 어떤 버전이 깔렸는지 바로 보이게 한다.
+        supportActionBar?.title = getString(R.string.app_name) + " v" +
+            packageManager.getPackageInfo(packageName, 0).versionName
         // 상단 막대 왼쪽 ← 뒤로가기 버튼 (항상 표시, 누르면 이전 화면으로)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        toolbar.setNavigationIcon(R.drawable.ic_back)
+        toolbar.navigationContentDescription = getString(R.string.back)
+        toolbar.setNavigationOnClickListener { goBack() }
 
         root = findViewById(R.id.root)
         web = findViewById(R.id.web)
@@ -252,7 +258,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
-            android.R.id.home -> goBack()
             R.id.action_home -> web.loadUrl(HOME_URL)
             R.id.action_refresh -> web.reload()
             R.id.action_desktop -> {

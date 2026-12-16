@@ -51,10 +51,12 @@ jobs:
           V=$(sed -nE 's/.*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts)
           TAG="icloud-v$V"
           cp app/build/outputs/apk/release/app-release.apk iCloud-files.apk
+          # 버전이 붙은 이름도 함께 올린다 (폰에 예전 파일과 헷갈리지 않도록)
+          cp app/build/outputs/apk/release/app-release.apk "iCloud-files-v$V.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" iCloud-files.apk --clobber
+            gh release upload "$TAG" iCloud-files.apk "iCloud-files-v$V.apk" --clobber
           else
-            gh release create "$TAG" iCloud-files.apk \
+            gh release create "$TAG" iCloud-files.apk "iCloud-files-v$V.apk" \
               --target "$GITHUB_SHA" \
               --title "iCloud 파일 v$V" \
               --notes "안드로이드 폰에서 iCloud-files.apk 를 눌러 받은 뒤 열어 설치하세요. (안드로이드 10 이상)"

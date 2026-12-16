@@ -11,8 +11,8 @@ android {
         applicationId = "com.ssizz.iclouddrive"
         minSdk = 29
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     // 개인 사이드로드용 고정 서명 키. 빌드마다 같은 키로 서명해야
